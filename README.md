@@ -1,107 +1,96 @@
-# Real-Time Stock Tracking using Kafka and GCP
+<div align="center">
 
-##  Project Overview
+# Market data replay · Kafka to Cloud Storage
 
-This project implements a real-time data pipeline that simulates a stock market feed using Apache Kafka and Google Cloud Platform. At its core, the system reads a CSV file containing stock data and streams it into a Kafka topic using a Kafka Producer written in Python. The Kafka Consumer, also built in Python, listens to this topic and pushes each record into a Google Cloud Storage (GCS) bucket in .json format.
+A notebook lab for tracing a historical price record from CSV to a Kafka consumer.
 
-This architecture mimics real-time stock data ingestion — as prices change, the system captures and stores every tick. The use of Kafka’s distributed messaging system makes the pipeline highly scalable and fault-tolerant. The cloud bucket acts as a persistent, cost-effective storage solution that can be used for analytics, dashboarding, or feeding downstream systems.
+![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-103350?style=flat-square) ![Python](https://img.shields.io/badge/Python-007F83?style=flat-square) ![pandas](https://img.shields.io/badge/pandas-4656A0?style=flat-square) ![Google Cloud Storage](https://img.shields.io/badge/Google%20Cloud%20Storage-30566A?style=flat-square)
 
-This structured, modular pipeline bridges data generation and storage efficiently, showcasing how Kafka can be paired with GCP to power real-time analytics pipelines for stock data.
+</div>
 
+[Architecture](#architecture) · [Run the lab](#run-the-lab) · [Evidence](#evidence) · [Spark extension](https://github.com/Anant-Arora/Stock-Spark-pipeline)
 
----
+## Architecture
 
-## System Architecture
-![ChatGPT Image May 10, 2025, 03_25_19 PM](https://github.com/user-attachments/assets/ebeb8768-2883-45cf-bc54-ef4d76746b77)
+![Original system architecture](System%20Architecture.png)
 
----
+```mermaid
+flowchart LR
+  A[Historical CSV] --> B[Producer notebook]
+  B -->|JSON bytes| C[Kafka · demo_testing2]
+  C --> D[Consumer notebook]
+  D --> E[Object name]
+  E -. optional upload cell below .-> F[Cloud Storage]
+```
 
-## VM Instance 
+**What runs today** — The producer sends a test dictionary. Its sampling loop is commented out. The consumer decodes JSON and constructs an object name. The checked-in final cell stops before upload. The example below completes the path without changing either notebook.
+
+## Repository map
+
+| File | Purpose |
+|---|---|
+| [Dataset Stocks.csv](Dataset%20Stocks.csv) | Historical OHLC, adjusted close, volume and calendar fields |
+| [KafkaProducer.ipynb](KafkaProducer.ipynb) | CSV inspection, JSON serialization and test send |
+| [KafkaConsumer.ipynb](KafkaConsumer.ipynb) | Subscription, deserialization and bucket selection |
+| [System Architecture.png](System%20Architecture.png) | Original deployment diagram |
+
+## Run the lab
+
+Use a broker you control. Replace the example addresses in both notebooks before running any connection cells. Create the topic `demo_testing2` and configure Google Application Default Credentials for a test bucket you own. Skip the misspelled installation cells.
+
+```bash
+python -m pip install jupyterlab pandas kafka-python google-cloud-storage
+jupyter lab
+```
+
+1. Open the consumer first. Set your broker and bucket, then replace the final loop with the optional cell below. For a Kafka-only check, print each message and skip the storage cells.
+2. Open the producer and run the imports, client and CSV cells. Skip the test dictionary when testing the price schema.
+3. Replay five rows in file order. The CSV contains two Date columns. Selecting the first explicitly avoids sending the duplicate.
+
+```python
+columns = ["Date", "Open", "High", "Low", "Close", "Adj Close", "Volume"]
+for record in df[columns].head(5).to_dict("records"):
+    producer.send("demo_testing2", value=record).get(timeout=15)
+producer.flush()
+```
+
+### Optional upload cell
+
+```python
+from google.api_core.exceptions import PreconditionFailed
+
+for msg in consumer:
+    key = f"replay/{msg.topic}/{msg.partition}/{msg.offset}.json"
+    try:
+        bucket.blob(key).upload_from_string(
+            json.dumps(msg.value, allow_nan=False),
+            content_type="application/json", if_generation_match=0
+        )
+    except PreconditionFailed:
+        print("Existing offset", key)
+    else:
+        print("Stored", key)
+```
+
+Stop the cell after observing the replay. Offset keys distinguish partitions and prevent overwriting an existing object during a retry. Recreating a topic can reuse offsets, so use a new prefix for a new experiment. This example does not coordinate Kafka commits with object storage.
+
+## Evidence
+
+| Producer | Consumer |
+|---|---|
+| ![Producer Image](https://github.com/user-attachments/assets/3785f999-3b18-47a2-8db8-0e3d5f0dc771) | ![Consumer Image](https://github.com/user-attachments/assets/1465f31d-f433-44c2-bb13-82518b63c18e) |
+
+<details>
+<summary>Original VM and storage captures</summary>
+
 ![VM Instance](https://github.com/user-attachments/assets/a21ade01-8698-472a-af37-6265635e5f59)
 
----
-
-## Producer
-![Producer Image](https://github.com/user-attachments/assets/3785f999-3b18-47a2-8db8-0e3d5f0dc771)
-
----
-
-## Consumer
-![Consumer Image](https://github.com/user-attachments/assets/1465f31d-f433-44c2-bb13-82518b63c18e)
-
----
 ![File Image](https://github.com/user-attachments/assets/4bcdc68f-3a6e-4f12-bcee-2bcb71391cca)
 
+</details>
 
+## Verify the handoff
 
-### Components:
-- **Apache Kafka** on GCP VM: Handles streaming of stock data.
-- **Producer Script (Python)**: Reads stock data from CSV and sends to Kafka topic.
-- **Consumer Script (Python)**: Consumes stock data and pushes it to Google Cloud Storage (GCS).
-- **Google Cloud Storage Bucket**: Stores the structured data in `.json` format for further analysis or dashboarding.
-- **Jupyter Notebook**: Used for data preprocessing and testing pipeline logic.
+Compare five consumed messages with the first five CSV rows. Inspect the topic, partition and offset in the object path. If nothing arrives, confirm broker reachability, the shared topic and consumer startup order. If uploads fail, check bucket access separately.
 
----
-
-##  Tech Stack Used
-
-| Component         | Tool/Service                    |
-|------------------|---------------------------------|
-| Data Source       | CSV (Stock Data)               |
-| Stream Processor  | Apache Kafka                   |
-| Infrastructure    | Google Cloud VM (Ubuntu)       |
-| Storage           | GCP Storage Bucket (GCS)       |
-| Notebook IDE      | Jupyter (Local/Cloud)          |
-| Language          | Python                         |
-
----
-
-##  How It Works
-
-1.  Load CSV in **Jupyter Notebook**.
-2.  Start **Producer** script to read the CSV and stream records to Kafka.
-3.  Kafka runs on a **GCP VM (Kafkastocks)** instance and hosts the broker and topic (`demo_test`).
-4.  The **Consumer** reads from the Kafka topic and writes each record into a **Google Cloud Storage bucket** (`kafka_stocks_bucket`) as a `.json` file.
-
----
-
-## Why GCP Buckets Matter in Stock Analytics
-
-- **Durable Storage**: Buckets serve as a reliable, scalable, and cost-effective place to store historical and real-time stock data.
-- **Integration with BigQuery & AI**: Easy to plug in analytics or ML models.
-- **Data Lake Foundation**: Ideal for setting up a stock analytics platform with dashboards and queries.
-- **Safe Decoupling**: GCS decouples storage from processing, ensuring that consumers don’t need to be always live.
-  
----
-##  Challenges Faced
-- Kafka not recognizing brokers (NoBrokersAvailable).
-- GCP IAM permission configurations.
-- Bucket access and role management.
-- Authentication with gcloud auth login & CLI.
-- Kafka setup and port management on VM.
-
----
-
-##  Next Steps
-
-- [ ] Connect to **BigQuery** for real-time analysis.
-- [ ] Implement **Alerting System** for sudden stock movement.
-- [ ] Integrate with **Power BI** or **Tableau** dashboards.
-
----
-
-##  Contributions & License
-
-Pull requests welcome! For major changes, please open an issue first to discuss what you would like to change.
-
----
-
-##  Final Thoughts
-
-This project showcases a real-time data pipeline using Kafka and GCP for stock market analytics.
-It highlights the role of cloud storage in scalable data solutions.
-The integration of producers and consumers mirrors real-world trading systems.
-This is a strong step toward mastering real-time financial data engineering.
-
----
-
+**Phase two** — The [Spark pipeline](https://github.com/Anant-Arora/Stock-Spark-pipeline) uses a separate topic and a timestamped, lowercase schema. This replay needs a symbol, a time-zone convention and field mapping before it can feed that job.
